@@ -99,31 +99,49 @@ nextchild(int i, int from)
   return -1;
 }
 
-// Print the children of procs[i]. prefix[] holds the indentation of
-// procs[i]'s children; depth is its length in characters.
-// Recursion depth is bounded by NPROC and each frame is small, so a long
-// fork chain still fits in xv6's one-page user stack.
+// Print the whole subtree below procs[root] using an explicit stack.
+// Recursion is avoided on purpose: xv6 gives a user process a single
+// 4096-byte stack page, and a recursive walk overflowed it (page fault on
+// the guard page) for a fork chain about 30 levels deep. stk[]/pos[] are
+// globals, so the depth is limited only by NPROC.
+//
+// stk[d] is the node whose children are being listed at depth d, pos[d]
+// is where the scan for its next child resumes, and prefix[] holds 4*d
+// characters of indentation for those children.
+static int stk[NPROC], pos[NPROC];
+
 static void
-printchildren(int i, int depth)
+printchildren(int root)
 {
-  int c = nextchild(i, 0);
+  int top = 0;
 
-  while (c >= 0) {
-    int next = nextchild(i, c + 1);
-    int last = (next < 0);
+  stk[0] = root;
+  pos[0] = 0;
+  prefix[0] = 0;
+  while (top >= 0) {
+    int i = stk[top];
+    int c = nextchild(i, pos[top]);
 
+    if (c < 0) {          // no more children: back up one level
+      top--;
+      if (top >= 0)
+        prefix[4 * top] = 0;
+      continue;
+    }
+    int last = (nextchild(i, c + 1) < 0);
+
+    pos[top] = c + 1;
     shown[c] = 1;
     printf("%s%s", prefix, last ? "`-- " : "|-- ");
     printnode(c, 0);
 
-    // Children of c are indented under it; keep the bar if c has
-    // younger siblings still to be printed.
-    if (depth + 4 < sizeof(prefix)) {
-      strcpy(prefix + depth, last ? "    " : "|   ");
-      printchildren(c, depth + 4);
-      prefix[depth] = 0;
-    }
-    c = nextchild(i, c + 1);
+    // Descend into c. Keep the bar if c has younger siblings still to
+    // be printed. Each node is pushed at most once (shown[]), so top
+    // stays below NPROC.
+    strcpy(prefix + 4 * top, last ? "    " : "|   ");
+    top++;
+    stk[top] = c;
+    pos[top] = 0;
   }
 }
 
@@ -132,8 +150,7 @@ printtree(int i)
 {
   shown[i] = 1;
   printnode(i, isroot(i));
-  prefix[0] = 0;
-  printchildren(i, 0);
+  printchildren(i);
 }
 
 // Parse a positive decimal pid; returns -1 if s is not a valid pid.
