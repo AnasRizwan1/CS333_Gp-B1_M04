@@ -1,0 +1,3 @@
+# Keep LF line endings so the tree builds the same on Linux/WSL and Windows checkouts
+* text=auto eol=lf
+*.img binary
