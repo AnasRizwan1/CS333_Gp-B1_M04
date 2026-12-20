@@ -8,6 +8,7 @@ struct proc;
 struct spinlock;
 struct sleeplock;
 struct stat;
+struct procinfo;
 struct superblock;
 
 // bio.c
@@ -95,6 +96,7 @@ void            procinit(void);
 void            scheduler(void) __attribute__((noreturn));
 void            sched(void);
 void            sleep_prepare(void*);
+int             procsnapshot(struct procinfo*, int);
 void            sleep(void);
 void            userinit(void);
 int             kwait(uint64);

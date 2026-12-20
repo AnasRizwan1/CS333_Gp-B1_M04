@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "procinfo.h"
 
 struct cpu cpus[NCPU];
 
@@ -700,4 +701,43 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
   }
+}
+
+// The PI_* state codes in procinfo.h must match enum procstate.
+_Static_assert(UNUSED == PI_UNUSED && USED == PI_USED &&
+                 SLEEPING == PI_SLEEPING && RUNNABLE == PI_RUNNABLE &&
+                 RUNNING == PI_RUNNING && ZOMBIE == PI_ZOMBIE,
+               "procinfo.h state codes out of sync with proc.h");
+
+// Fill out[] with a snapshot of up to max active (non-UNUSED) processes.
+// Returns the number of entries written.
+//
+// wait_lock is held for the whole scan, so no process can be reparented
+// (kexit) or reaped (kwait) while we read the parent pointers: every
+// ppid in the snapshot describes the same moment of the tree.  A parent
+// that p->parent points to cannot be freed while wait_lock is held,
+// because it must first exit, and kexit() hands its children to init
+// under the same lock.  Each p->lock is taken (after wait_lock, the
+// same order kexit/kwait use) to read state, pid and name consistently.
+int
+procsnapshot(struct procinfo *out, int max)
+{
+  struct proc *p;
+  int n = 0;
+
+  acquire(&wait_lock);
+  for (p = proc; p < &proc[NPROC] && n < max; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED) {
+      out[n].pid = p->pid;
+      out[n].state = p->state;
+      safestrcpy(out[n].name, p->name, sizeof(out[n].name));
+      // pid of the parent is stable while wait_lock is held (see above).
+      out[n].ppid = p->parent ? p->parent->pid : 0;
+      n++;
+    }
+    release(&p->lock);
+  }
+  release(&wait_lock);
+  return n;
 }

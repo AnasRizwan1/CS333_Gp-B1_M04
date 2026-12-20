@@ -6,6 +6,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
+#include "procinfo.h"
 
 uint64
 sys_exit(void)
@@ -109,4 +110,39 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+// The whole snapshot (NPROC entries) must fit in the one page we kalloc.
+_Static_assert(NPROC * sizeof(struct procinfo) <= PGSIZE,
+               "procinfo snapshot does not fit in a page");
+
+// int getprocs(struct procinfo *buf, int max)
+// Copy a snapshot of up to max active processes into the user buffer.
+// Returns the number of entries copied, or -1 if max <= 0 or buf is
+// not a valid, writable user address.
+uint64
+sys_getprocs(void)
+{
+  uint64 ubuf;
+  int max, n;
+  struct procinfo *kbuf;
+
+  argaddr(0, &ubuf);
+  argint(1, &max);
+  if (max <= 0 || ubuf == 0)
+    return -1;
+  if (max > NPROC)
+    max = NPROC;
+
+  // Build the snapshot in a kernel page, then copy it out after all
+  // process locks are released (copyout may need to fault in pages).
+  if ((kbuf = (struct procinfo *)kalloc()) == 0)
+    return -1;
+  n = procsnapshot(kbuf, max);
+  struct proc *p = myproc();
+  if (copyout(p->pagetable, p->sz, ubuf, (char *)kbuf,
+              n * sizeof(struct procinfo)) < 0)
+    n = -1;
+  kfree(kbuf);
+  return n;
 }
